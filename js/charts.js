@@ -521,7 +521,7 @@
     return { highlight };
   }
 
-  function turningSpeed(container, points, followReplay) {
+  function turningSpeed(container, points, { sections, followReplay }) {
     const W = 320;
     const H = 110;
     const left = 33;
@@ -538,8 +538,19 @@
       viewBox: `0 0 ${W} ${H}`,
       class: 'chart-svg turning-speed-svg',
       role: 'img',
-      'aria-label': `Quarter turns per second over elapsed solve time. Peak ${peak.toFixed(1)} TPS at ${peakTime / 1000} seconds.`,
+      'aria-label': `Quarter turns per second over elapsed solve time with inferred CFOP sections. Peak ${peak.toFixed(1)} TPS at ${peakTime / 1000} seconds.`,
     }, container);
+    for (const { label, startMs, endMs, description } of sections) {
+      const startX = x(startMs);
+      const width = x(endMs) - startX;
+      const band = svgEl('g', { 'data-phase': label }, svg);
+      svgEl('title', null, band).textContent = description;
+      svgEl('rect', { x: startX, y: top, width, height: bottom - top, class: 'turning-speed-band' }, band);
+      svgEl('rect', { x: startX, y: top - 3, width, height: 3, class: 'turning-speed-band-edge' }, band);
+      if (startMs > 0) {
+        svgEl('line', { x1: startX, x2: startX, y1: top, y2: bottom, class: 'turning-speed-divider' }, band);
+      }
+    }
     const tpsLabel = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
     for (const value of ticks(0, max, 3)) {
       const row = y(value);

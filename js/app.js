@@ -1535,12 +1535,23 @@
     );
   }
 
-  function turningSpeedChart(trace, followReplay = false) {
+  function turningSpeedChart(trace, info, followReplay = false) {
     const points = Smart.turningSpeed(trace);
     if (!points.length) return null;
+    const sections = cfopSplits(info).filter(({ label, duration }) => label !== 'F2L' && duration > 0)
+      .map(({ label, end, duration }) => {
+        const endMs = trace.moves[end - 1][1];
+        const startMs = endMs - duration;
+        return { label, startMs, endMs, description: `${label}, ${seconds(startMs)} to ${seconds(endMs)}` };
+      });
     const figure = h('figure', { class: 'turning-speed' },
       h('figcaption', null, 'Turning speed', h('span', { class: 'muted' }, 'TPS')));
-    const setTime = window.Charts.turningSpeed(figure, points, followReplay);
+    const setTime = window.Charts.turningSpeed(figure, points, { sections, followReplay });
+    figure.append(h('ul', { class: 'turning-speed-key', 'aria-label': 'Inferred CFOP sections' },
+      sections.map(({ label, description }) => h('li', { 'data-phase': label, title: description },
+        h('span', { class: 'turning-speed-swatch', 'aria-hidden': 'true' }),
+        h('span', { 'aria-hidden': 'true' }, label.replace(' pair ', ' ')),
+        h('span', { class: 'sr-only' }, description)))));
     return { figure, setTime };
   }
 
@@ -1563,7 +1574,7 @@
               h('div', null, h('dt', null, 'Quarter turns'), h('dd', null, turns)),
               h('div', null, h('dt', null, 'Average TPS'), h('dd', null, tps == null ? '–' : tps.toFixed(2))))),
           cube),
-        turningSpeedChart(solve.smart)?.figure,
+        turningSpeedChart(solve.smart, info)?.figure,
         renderSolveCoach(solve, info),
         table,
         h('p', { class: 'small', id: 'recap-swipe-help' }, 'Swipe the 3D cube or make a turn on your connected cube to close.')));
@@ -1643,7 +1654,7 @@
     const casePhases = info.phases.filter(({ label }) => label === 'OLL' || label === 'PLL');
     const cases = casePhases.map((phase) => caseComparison(phase, prior));
     const last = trace.moves.length;
-    const pace = turningSpeedChart(trace, true);
+    const pace = turningSpeedChart(trace, info, true);
     const orbit = h('div', { class: 'live-cube-view', tabindex: 0, role: 'group', 'aria-label': 'Replay cube',
       'aria-describedby': 'replay-orbit-help replay-position' });
     const reset = h('button', { type: 'button', class: 'link-btn live-cube-reset',
