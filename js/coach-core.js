@@ -17,13 +17,39 @@
     'When CFOP splits are present, use only the solves with splits for phase comparisons and mention limited coverage when relevant.',
     'When OLL or PLL algorithms are present, analyze the recorded face turns, including any alignment turns or corrections within the split. Use the inferred case name when available. The move notation records face turns only, and gives no direct evidence of grip, finger tricks, or cube rotations.',
   ].join(' ');
+  const SOLVE_PROMPT = [
+    'Comment on how this solve went and identify a specific way to improve, using measured times and recorded face turns when supplied.',
+    'If turnReductions are supplied, they are equivalent replacements for consecutive turns on the same face; a null replacement means those turns cancel. Use the recorded turn number and savings to point out an efficiency opportunity where relevant.',
+    'The face turns do not show grip, finger tricks, or rotations. Treat suggestions that go beyond the recorded evidence as practice ideas.',
+  ].join(' ');
+  const PREFERENCES_PROMPT = [
+    'Personalize advice using the saved coaching preferences in the supplied JSON.',
+    'Respect the preferred solve method and practice focus. Discuss cross colors where relevant to that method, distinguishing preferred colors from the cross detected in this solve.',
+    'Preferences do not establish which method or color the user actually used. The app estimates CFOP phases even for users who prefer a different method.',
+  ].join(' ');
 
   const MAX_SOLVES = 50;
   const MAX_RECORDED_MOVES = 2048;
   const ALGORITHM = /^[URFDLB](?:2|')?(?: [URFDLB](?:2|')?)*$/;
   const CHAT_LIMITS = { messages: 8, user: 1500, assistant: 2500 };
   const PHASES = ['Cross', 'F2L', 'OLL', 'PLL'];
+  const PREFERENCES = {
+    methods: ['CFOP', 'Roux', 'ZZ', 'Petrus', 'Beginner layer-by-layer', 'Other'],
+    crossColors: ['White', 'Yellow', 'Red', 'Orange', 'Green', 'Blue'],
+    focuses: ['Move efficiency', 'Fewer pauses', 'Turning speed', 'Consistency', 'Algorithm practice'],
+  };
   const isTime = (value) => Number.isSafeInteger(value) && value >= 0;
+
+  function normalizePreferences(value) {
+    const preferences = {};
+    if (PREFERENCES.methods.includes(value?.method)) preferences.method = value.method;
+    if (Array.isArray(value?.crossColors)) {
+      const colors = PREFERENCES.crossColors.filter((color) => value.crossColors.includes(color));
+      if (colors.length) preferences.crossColors = colors;
+    }
+    if (PREFERENCES.focuses.includes(value?.focus)) preferences.focus = value.focus;
+    return preferences;
+  }
 
   function prepareBulkReview({ scope, detail, solves }) {
     if (!['times', 'cfop'].includes(detail) || !Array.isArray(solves) ||
@@ -136,7 +162,11 @@
     practice: 'Isolate one component of the solve for deliberate practice, then collect a baseline before comparing results.',
   };
 
-  function selectPractice(metrics) {
+  function selectPractice(metrics, { method } = {}) {
+    if (method && method !== 'CFOP') {
+      const { title, path, practice } = GENERAL_LESSON;
+      return { lesson: { title, url: TUTORIALS + path }, observation: 'Use the recorded metrics to choose a practice goal.', practice };
+    }
     const history = metrics.scope === 'filtered session history';
     const splits = Array.isArray(metrics.phases) ? metrics.phases : [];
     let longestPhase;
@@ -210,6 +240,7 @@
       replies.push({ role, content });
     }
 
+    const preferences = normalizePreferences(metrics?.preferences);
     let practiceMetrics = metrics;
     const isBulk = metrics?.scope === 'selected solves';
     if (isBulk) {
@@ -219,11 +250,19 @@
       practiceMetrics = { scope: 'filtered session history', phases: bulk.phases };
     } else if (!['single solve', 'filtered session history'].includes(metrics?.scope)) {
       return null;
+    } else {
+      metrics = { ...metrics };
+      delete metrics.preferences;
     }
 
-    const { lesson, observation, practice } = selectPractice(practiceMetrics);
+    const { lesson, observation, practice } = selectPractice(practiceMetrics, preferences);
     const prompt = [COACH_PROMPT];
     if (isBulk) prompt.push(BULK_PROMPT);
+    if (metrics.scope === 'single solve') prompt.push(SOLVE_PROMPT);
+    if (Object.keys(preferences).length) {
+      metrics.preferences = preferences;
+      prompt.push(PREFERENCES_PROMPT);
+    }
     prompt.push(`CubeSkills lesson topic: ${lesson.title}`, observation, `Practice idea: ${practice}`);
     if (replies.length) prompt.push('For a follow-up, answer the latest question directly and refer to the earlier conversation when useful.');
     return { lesson, messages: [
@@ -265,7 +304,8 @@
     return { advice: advice.trim(), lesson };
   }
 
-  const core = { configureProvider, configureCoach, prepareReview, completeReview, ProviderError, selectPractice, CHAT_LIMITS };
+  const core = { configureProvider, configureCoach, prepareReview, completeReview, ProviderError, selectPractice,
+    normalizePreferences, PREFERENCES, CHAT_LIMITS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   else global.CoachCore = core;
 })(typeof window !== 'undefined' ? window : globalThis);

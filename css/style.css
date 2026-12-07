@@ -709,6 +709,13 @@ th[aria-sort="descending"] .case-sort-icon::before { content: '↓'; }
 .chart-svg:focus { outline: none; }
 .chart-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 .chart-foot { margin: 6px 0 0; }
+.turning-speed { margin: 12px 0; padding-top: 8px; border-top: 1px solid var(--border); }
+.turning-speed figcaption { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; }
+.turning-speed figcaption span { font-weight: 400; }
+.turning-speed-svg { width: 100%; height: auto; max-height: 150px; }
+.turning-speed-svg .tick { font-size: 12px; }
+.turning-speed-line { stroke: var(--accent); }
+.turning-speed-cursor { stroke: var(--ink-2); stroke-dasharray: 3 3; }
 
 .legend { display: flex; flex-wrap: wrap; gap: 6px; }
 .legend-item {
@@ -855,6 +862,15 @@ th[aria-sort="descending"] .case-sort-icon::before { content: '↓'; }
 .settings-grid select { border: 1px solid var(--border); background: var(--surface); padding: 6px 10px; border-radius: 8px; }
 .settings-section { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 18px 0 8px; }
 .coach-settings .field { margin: 10px 0; }
+.coach-profile { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); margin-top: 14px; }
+.coach-profile select { width: 100%; }
+.coach-colors { border: 0; border-top: 1px solid var(--border); min-width: 0; margin: 0; padding: 6px 0 0; }
+.coach-colors legend { padding-right: 8px; font-weight: 600; }
+.coach-colors label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.coach-colors input { accent-color: var(--accent); }
+.coach-all-colors { font-weight: 600; }
+.coach-color-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
+#smart-solve-recap .ai-coach { margin: 14px 0; }
 .session-list { list-style: none; padding: 0; margin: 0 0 12px; }
 .session-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--grid); }
 .session-list li .grow { flex: 1; }

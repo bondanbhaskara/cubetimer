@@ -144,6 +144,7 @@
     if (!sessions.length) return null;
     const current = sessions.some((s) => s.id === d.current) ? d.current : sessions[0].id;
     const settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {});
+    settings.coachPreferences = AI.normalizePreferences(settings.coachPreferences);
     // Older versions stored "light"/"dark".
     settings.theme = { light: 'basic', dark: 'pro' }[settings.theme] || settings.theme;
     if (!SCHEMES.some(([id]) => id === settings.theme)) settings.theme = 'auto';
@@ -166,8 +167,10 @@
   function save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      return true;
     } catch {
       toast('Could not save — browser storage is full or blocked');
+      return false;
     }
   }
 
@@ -1511,8 +1514,8 @@
   const traceAnalysis = new WeakMap();
   function analyzeSolve(solve) {
     if (!traceAnalysis.has(solve)) {
-      const { phases, pairs, xcross, turns, tps, longestPause } = Smart.analyze(solve.s, solve.smart);
-      traceAnalysis.set(solve, { phases, pairs, xcross, turns, tps, longestPause });
+      const { phases, pairs, crossColor, xcross, turns, tps, longestPause } = Smart.analyze(solve.s, solve.smart);
+      traceAnalysis.set(solve, { phases, pairs, crossColor, xcross, turns, tps, longestPause });
     }
     return traceAnalysis.get(solve);
   }
@@ -1532,8 +1535,18 @@
     );
   }
 
+  function turningSpeedChart(trace, followReplay = false) {
+    const points = Smart.turningSpeed(trace);
+    if (!points.length) return null;
+    const figure = h('figure', { class: 'turning-speed' },
+      h('figcaption', null, 'Turning speed', h('span', { class: 'muted' }, 'TPS')));
+    const setTime = window.Charts.turningSpeed(figure, points, followReplay);
+    return { figure, setTime };
+  }
+
   function openSolveRecap(solve) {
-    const { phases, turns, tps } = analyzeSolve(solve);
+    const info = analyzeSolve(solve);
+    const { phases, turns, tps } = info;
     openModal('Solve recap', (body) => {
       const cube = h('div', { class: 'live-cube-view solve-recap-cube', role: 'img',
         'aria-label': 'Solved cube', 'aria-describedby': 'recap-swipe-help' });
@@ -1548,8 +1561,10 @@
             h('p', { class: 'big-time' }, fmtSolve(solve)),
             h('dl', { class: 'solve-recap-metrics' },
               h('div', null, h('dt', null, 'Quarter turns'), h('dd', null, turns)),
-              h('div', null, h('dt', null, 'Turns per second'), h('dd', null, tps == null ? '–' : tps.toFixed(2))))),
+              h('div', null, h('dt', null, 'Average TPS'), h('dd', null, tps == null ? '–' : tps.toFixed(2))))),
           cube),
+        turningSpeedChart(solve.smart)?.figure,
+        renderSolveCoach(solve, info),
         table,
         h('p', { class: 'small', id: 'recap-swipe-help' }, 'Swipe the 3D cube or make a turn on your connected cube to close.')));
     });
@@ -1571,6 +1586,36 @@
       earlierAverageExecutionMs: group?.averageExecutionMs ?? null,
       earlierBestMs: group?.best ?? null,
     };
+  }
+
+  function renderSolveCoach(solve, info, cases = null) {
+    const render = (action) => {
+      const trace = solve.smart;
+      const phaseMetrics = (phase) => ({ ...coachPhaseTiming(phase), quarterTurns: phase.turns });
+      const metrics = {
+        scope: 'single solve', timeMs: solve.t, penalty: ['OK', '+2', 'DNF'][solve.p],
+        inspectionMs: trace.inspection, timingSource: trace.clock, estimatedTimestamps: trace.estimated,
+        quarterTurns: info.turns, turnsPerSecond: info.tps, longestGapMs: info.longestPause,
+        detectedCrossColor: info.crossColor,
+        phases: info.phases.filter((phase) => phase.turns).map((phase) => ({
+          ...phaseMetrics(phase), recordedMoves: trace.moves.slice(phase.start, phase.end).map(([move]) => move).join(' '),
+        })),
+        f2lPairs: info.pairs.filter((pair) => pair.turns).map(phaseMetrics),
+        cases: cases ?? info.phases.filter(({ label }) => label === 'OLL' || label === 'PLL').map((phase) => caseComparison(phase)),
+        turnReductions: Smart.turnReductions(trace.moves).sort((a, b) => b.quarterTurnsSaved - a.quarterTurnsSaved).slice(0, 5),
+      };
+      return renderCoach(metrics, 'Sends this solve’s timings, recorded moves, and detected cases to your AI provider.', action);
+    };
+    if (AI.browserSettings()) return render('Analyze with AI');
+    const slot = h('div', { hidden: true });
+    AI.providerAvailable().then((available) => {
+      if (!slot.isConnected || !modal.open) return;
+      // Saved solves keep the existing entry point for relays that only expose POST /api/coach.
+      if (!available && !cases) return;
+      slot.append(render(available ? 'Analyze with AI' : 'Get AI advice'));
+      slot.hidden = false;
+    });
+    return slot;
   }
 
   function renderCaseDetails(cases, phases, showHistory) {
@@ -1598,6 +1643,7 @@
     const casePhases = info.phases.filter(({ label }) => label === 'OLL' || label === 'PLL');
     const cases = casePhases.map((phase) => caseComparison(phase, prior));
     const last = trace.moves.length;
+    const pace = turningSpeedChart(trace, true);
     const orbit = h('div', { class: 'live-cube-view', tabindex: 0, role: 'group', 'aria-label': 'Replay cube',
       'aria-describedby': 'replay-orbit-help replay-position' });
     const reset = h('button', { type: 'button', class: 'link-btn live-cube-reset',
@@ -1611,13 +1657,19 @@
       h('option', { value: '2' }, '2×'));
     let index = 0;
     let frame = 0;
+    let playhead = 0;
     const play = button('Play', togglePlayback);
+    function showTime(time) {
+      playhead = time;
+      pace?.setTime(time);
+    }
     function show(at, direction = 0, maxDuration = Infinity) {
       index = at;
       slider.value = at;
       const move = at ? trace.moves[at - 1][0] : 'Setup';
       position.textContent = `${at} / ${last} · ${move} · ${seconds(info.times[at])}`;
       slider.setAttribute('aria-valuetext', position.textContent);
+      showTime(info.times[at]);
       if (direction) {
         const previous = info.states[at - direction];
         if (cube.facelets !== previous || cube.animation) cube.setState(previous);
@@ -1645,7 +1697,7 @@
       if (frame) return pause();
       if (index === last) show(0);
       const origin = performance.now();
-      const offset = info.times[index];
+      const offset = playhead;
       const rate = Number(speed.value);
       play.textContent = 'Pause';
       const tick = (now) => {
@@ -1657,6 +1709,7 @@
           const untilNext = next < last ? (info.times[next + 1] - elapsed) / rate : Infinity;
           show(next, 1, untilNext);
         }
+        showTime(Math.min(elapsed, info.times[last]));
         if (next === last) return pause();
         frame = requestAnimationFrame(tick);
       };
@@ -1685,9 +1738,10 @@
           h('div', { class: 'row replay-controls' },
             button('←', () => step(-1), 'btn', { 'aria-label': 'Previous turn', title: 'Previous turn' }), play,
             button('→', () => step(1), 'btn', { 'aria-label': 'Next turn', title: 'Next turn' }), speed))),
+      pace?.figure,
       h('div', { class: 'smart-metrics' },
         kpi('Quarter turns', String(info.turns)),
-        kpi('Turns per second', info.tps == null ? '–' : info.tps.toFixed(2)),
+        kpi('Average TPS', info.tps == null ? '–' : info.tps.toFixed(2)),
         kpi('Longest gap', seconds(info.longestPause)),
         trace.inspection != null ? kpi('Inspection', seconds(trace.inspection)) : null),
       h('p', { class: 'muted small' }, `${clock}${trace.estimated ? ` · ${trace.estimated} estimated turn timestamps` : ''}`),
@@ -1695,15 +1749,7 @@
       h('p', { class: 'muted small' }, `${info.crossColor} cross${info.xcross ? ' · X-cross detected' : ''}. Initial pause measures the gap to the phase’s first turn.`),
       phaseTable(rows, ['Phase', 'Time', 'Turns', 'Initial pause', 'Execution']),
       renderCaseDetails(cases, casePhases, !!prior),
-      earlierSolves ? renderCoach({
-        scope: 'single solve', timeMs: solve.t, penalty: ['OK', '+2', 'DNF'][solve.p],
-        inspectionMs: trace.inspection, timingSource: trace.clock, estimatedTimestamps: trace.estimated,
-        quarterTurns: info.turns, turnsPerSecond: info.tps, longestGapMs: info.longestPause,
-        phases: info.phases.filter((phase) => phase.turns).map((phase) => ({
-          ...coachPhaseTiming(phase), quarterTurns: phase.turns,
-        })),
-        cases,
-      }) : null);
+      renderSolveCoach(solve, info, earlierSolves ? cases : null));
   }
 
   const REPLAY_HASH = '#replay=';
@@ -1819,12 +1865,12 @@
     });
   }
 
-  function renderCoach(metrics, sharing = 'Sends timing and case metrics to the configured AI provider.') {
+  function renderCoach(metrics, sharing = 'Sends timing and case metrics to the configured AI provider.', action = 'Get AI advice') {
     const status = h('span', { class: 'coach-status muted small', role: 'status' });
     const thread = h('div', { class: 'coach-thread', role: 'log', 'aria-label': 'AI coach conversation', tabindex: 0, hidden: true });
     const source = h('p', { class: 'small', hidden: true });
     let conversation = [];
-    const ask = button('Get AI advice', () => requestAdvice(), 'btn primary');
+    const ask = button(action, () => requestAdvice(), 'btn primary');
     const reply = h('textarea', { rows: 2, maxlength: AI.chatLimits.user,
       placeholder: 'Ask a follow-up…', 'aria-label': 'Reply to AI coach' });
     const send = button('Send', () => requestAdvice(reply.value.trim()), 'btn primary', { disabled: true });
@@ -1861,7 +1907,9 @@
       cancel.hidden = false;
       status.textContent = question ? 'Waiting for a reply…' : 'Waiting for AI advice…';
       try {
-        const { advice, lesson } = await AI.review(metrics, request.signal, messages);
+        const preferences = AI.normalizePreferences(settings().coachPreferences);
+        const payload = Object.keys(preferences).length ? { ...metrics, preferences } : metrics;
+        const { advice, lesson } = await AI.review(payload, request.signal, messages);
         if (request.signal.aborted || !thread.isConnected) return;
         conversation = [...messages, { role: 'assistant', content: advice.slice(0, AI.chatLimits.assistant) }];
         appendMessage('assistant', advice);
@@ -1877,6 +1925,7 @@
         composer.hidden = false;
         reply.value = '';
         status.textContent = '';
+        if (!question) thread.focus();
       } catch (error) {
         if (status.isConnected) {
           status.textContent = request.signal.aborted
@@ -1897,7 +1946,7 @@
 
     return h('section', { class: 'ai-coach', 'aria-label': 'AI coach' },
       h('h4', null, 'AI coach'),
-      h('p', { class: 'muted small' }, `${sharing} Follow-ups also send recent messages. Provider charges may apply.`),
+      h('p', { class: 'muted small' }, `${sharing} Reviews include saved coaching preferences. Follow-ups include recent messages. Provider charges may apply.`),
       ask, thread, source, composer, h('div', { class: 'coach-feedback' }, status, cancel));
   }
 
@@ -1959,7 +2008,7 @@
             button('Edit selection', () => openBulkReview(solves, offset, state)),
             renderCoach(metrics, includeSplits
               ? 'Sends the selected solve times, available CFOP timings, and recorded OLL and PLL moves with detected case names to the configured AI provider.'
-              : 'Sends only the selected solve times and DNF results to the configured AI provider.'));
+              : 'Sends the selected solve times and DNF results to the configured AI provider.'));
         });
         summary.focus();
       }, 'btn primary');
@@ -2122,7 +2171,7 @@
           ...sel('Scramble preview', 'preview', [[true, 'Show'], [false, 'Hide']], renderScramble)
         ),
         h('div', { class: 'settings-section' }, 'Coaching'),
-        button('AI coach', openCoachSettings),
+        h('div', { class: 'row' }, button('AI coach', openCoachSettings), button('Coaching preferences', openCoachingPreferences)),
         h('div', { class: 'settings-section' }, 'Data'),
         h(
           'div',
@@ -2148,6 +2197,59 @@
           'Space: start/stop · Esc: cancel · M: start/stop metronome · Alt+1 / Alt+2 / Alt+3: OK / +2 / DNF on last solve · Alt+Z: delete last solve · ←/→ on the progress chart to step through solves.'
         )
       );
+    });
+  }
+
+  function openCoachingPreferences() {
+    const profile = AI.normalizePreferences(settings().coachPreferences);
+    const { methods, crossColors, focuses } = AI.preferences;
+    const select = (id, values, selected) => {
+      const input = h('select', { id }, h('option', { value: '' }, 'No preference'),
+        values.map((value) => h('option', { value }, value)));
+      input.value = selected ?? '';
+      return input;
+    };
+    openModal('Coaching preferences', (body) => {
+      const method = select('coach-solve-method', methods, profile.method);
+      const focus = select('coach-practice-focus', focuses, profile.focus);
+      const all = h('input', { type: 'checkbox' });
+      const colors = crossColors.map((color) => h('input', {
+        type: 'checkbox', value: color, checked: profile.crossColors?.includes(color),
+      }));
+      const selectedColors = () => colors.filter((input) => input.checked).map((input) => input.value);
+      function syncAll() {
+        const count = selectedColors().length;
+        all.checked = count === colors.length;
+        all.indeterminate = count > 0 && count < colors.length;
+      }
+      all.addEventListener('change', () => {
+        colors.forEach((input) => { input.checked = all.checked; });
+      });
+      colors.forEach((input) => input.addEventListener('change', syncAll));
+      syncAll();
+
+      body.append(
+        h('p', { class: 'muted small' }, 'Saved in this browser and used in every AI review.'),
+        h('div', { class: 'settings-grid coach-profile' },
+          h('label', { for: method.id }, 'Solve method'), method,
+          h('label', { for: focus.id }, 'Coaching focus'), focus),
+        h('fieldset', { class: 'coach-colors', 'aria-describedby': 'coach-colors-help' },
+          h('legend', null, 'Cross colors'),
+          h('p', { class: 'muted small', id: 'coach-colors-help' }, 'Choose the colors you use, or leave them unchecked for no preference.'),
+          h('label', { class: 'coach-all-colors' }, all, 'All colors'),
+          h('div', { class: 'coach-color-options' },
+            colors.map((input) => h('label', null, input, input.value)))),
+        h('div', { class: 'row end' }, button('Back to Settings', openSettings),
+          button('Save preferences', () => {
+            const previous = settings().coachPreferences;
+            settings().coachPreferences = AI.normalizePreferences({ method: method.value, crossColors: selectedColors(), focus: focus.value });
+            if (!save()) {
+              settings().coachPreferences = previous;
+              return;
+            }
+            openSettings();
+            toast('Coaching preferences saved');
+          }, 'btn primary')));
     });
   }
 

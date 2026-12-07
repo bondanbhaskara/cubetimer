@@ -103,6 +103,13 @@
     return data;
   }
 
+  async function providerAvailable() {
+    if (browserProvider) return true;
+    if (global.location?.protocol === 'file:') return false;
+    const settings = await providerSettings().catch(() => null);
+    return !!browserProvider || settings?.source === 'web' || settings?.source === 'environment';
+  }
+
   async function providerModels(endpoint, token) {
     const provider = Core.configureProvider(endpoint, tokenForEndpoint(endpoint, token));
     const url = new URL(provider.endpoint);
@@ -153,6 +160,7 @@
   }
 
   global.AICoach = {
-    review, providerSettings, providerModels, browserSettings, setBrowserProvider, clearBrowserProvider, chatLimits: Core.CHAT_LIMITS,
+    review, providerAvailable, providerSettings, providerModels, browserSettings, setBrowserProvider, clearBrowserProvider,
+    normalizePreferences: Core.normalizePreferences, preferences: Core.PREFERENCES, chatLimits: Core.CHAT_LIMITS,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
