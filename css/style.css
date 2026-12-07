@@ -716,6 +716,19 @@ th[aria-sort="descending"] .case-sort-icon::before { content: '↓'; }
 .turning-speed-svg .tick { font-size: 12px; }
 .turning-speed-line { stroke: var(--accent); }
 .turning-speed-cursor { stroke: var(--ink-2); stroke-dasharray: 3 3; }
+.turning-speed [data-phase="Cross"] { --phase-color: #c57522; }
+.turning-speed [data-phase="F2L pair 1"] { --phase-color: #237daf; }
+.turning-speed [data-phase="F2L pair 2"] { --phase-color: #008574; }
+.turning-speed [data-phase="F2L pair 3"] { --phase-color: #7461be; }
+.turning-speed [data-phase="F2L pair 4"] { --phase-color: #a95393; }
+.turning-speed [data-phase="OLL"] { --phase-color: #6c832e; }
+.turning-speed [data-phase="PLL"] { --phase-color: #be525e; }
+.turning-speed-band { fill: var(--phase-color); opacity: 0.11; }
+.turning-speed-band-edge { fill: var(--phase-color); }
+.turning-speed-divider { stroke: var(--ink-2); stroke-opacity: 0.32; }
+.turning-speed-key { display: flex; flex-wrap: wrap; gap: 5px clamp(5px, 1.6vw, 11px); margin: 0; padding: 0; list-style: none; }
+.turning-speed-key li { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 11px; }
+.turning-speed-swatch { width: 8px; height: 8px; border-radius: 2px; background: var(--phase-color); }
 
 .legend { display: flex; flex-wrap: wrap; gap: 6px; }
 .legend-item {
