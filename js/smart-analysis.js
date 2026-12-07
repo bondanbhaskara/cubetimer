@@ -289,6 +289,65 @@
     return groups;
   }
 
+  const quarterTurns = (move) => move.endsWith('2') ? 2 : 1;
+
+  function turnReductions(moves) {
+    const reductions = [];
+    for (let first = 0; first < moves.length;) {
+      const face = moves[first][0][0];
+      let end = first;
+      let rotation = 0;
+      let turns = 0;
+      while (end < moves.length && moves[end][0][0] === face) {
+        const move = moves[end++][0];
+        const count = quarterTurns(move);
+        rotation += move.endsWith("'") ? 3 : count;
+        turns += count;
+      }
+      const remaining = rotation % 4;
+      const quarterTurnsSaved = turns - Math.min(remaining, 4 - remaining);
+      if (quarterTurnsSaved > 0) {
+        reductions.push({
+          startTurn: first + 1, endTurn: end, quarterTurnsSaved,
+          replacement: remaining ? face + ['', '', '2', "'"][remaining] : null,
+        });
+      }
+      first = end;
+    }
+    return reductions;
+  }
+
+  function turningSpeed(trace) {
+    const turns = trace.moves.map(([move, time]) => [time, quarterTurns(move)]);
+    const duration = turns.at(-1)?.[0];
+    if (!duration) return [];
+    const windowMs = 1000;
+    if (duration <= windowMs) {
+      const average = 1000 * turns.reduce((sum, [, count]) => sum + count, 0) / duration;
+      return [[0, average], [duration, average]];
+    }
+
+    // Each turn contributes a triangle of unit area over one second. Sample
+    // the corners to preserve brief bursts and long pauses at any solve length.
+    const radius = windowMs / 2;
+    const times = new Set([0, duration]);
+    for (const [time] of turns) {
+      times.add(Math.max(0, time - radius));
+      times.add(time);
+      times.add(Math.min(duration, time + radius));
+    }
+    let first = 0;
+    return [...times].sort((a, b) => a - b).map((time) => {
+      while (turns[first][0] < time - radius) first++;
+      let tps = 0;
+      for (let i = first; i < turns.length && turns[i][0] <= time + radius; i++) {
+        const [at, count] = turns[i];
+        tps += count * (1 - Math.abs(at - time) / radius) * 1000 / radius;
+      }
+      return [time, tps];
+    });
+  }
+
   function analyze(scramble, trace) {
     const model = applyScramble(3, scramble);
     const states = [cubeFacelets(model)];
@@ -298,7 +357,7 @@
       applyMove(model, move);
       states.push(cubeFacelets(model));
       times.push(time);
-      turns.push(turns.at(-1) + (move.endsWith('2') ? 2 : 1));
+      turns.push(turns.at(-1) + quarterTurns(move));
     }
     const last = states.length - 1;
     const possibilities = faces.map((face) => {
@@ -339,5 +398,6 @@
     };
   }
 
-  global.SmartAnalysis = { analyze, caseCatalog, caseStats, cleanTrace, drillSetup, finishTrace, inverse, scrambleGuide, DRILLS, MAX_TURNS };
+  global.SmartAnalysis = { analyze, caseCatalog, caseStats, cleanTrace, drillSetup, finishTrace, inverse, scrambleGuide,
+    turnReductions, turningSpeed, DRILLS, MAX_TURNS };
 })(typeof window !== 'undefined' ? window : globalThis);

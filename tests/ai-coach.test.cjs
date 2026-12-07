@@ -3,7 +3,7 @@ const { once } = require('node:events');
 const { createServer } = require('node:http');
 const test = require('node:test');
 const { configureCoach, createAppServer } = require('../server.cjs');
-const { selectPractice } = require('../js/coach-core.js');
+const { prepareReview, selectPractice } = require('../js/coach-core.js');
 require('../js/ai-coach.js');
 
 const { AICoach: AI } = globalThis;
@@ -64,6 +64,48 @@ test('selects lesson topics using recorded transitions and phase durations', () 
   history.phases[1].averagePauseMs = 300;
   assert.equal(selectPractice(history).lesson.title, 'Efficiency in F2L');
   assert.equal(selectPractice({ ...history, phases: [null, { phase: 'OLL', count: 0 }] }).lesson.title, 'Practicing');
+});
+
+test('uses saved coaching preferences across review types and follow-ups', () => {
+  const preferences = {
+    method: 'Roux', crossColors: ['Blue', 'White', 'Blue', 'Invalid'], focus: 'Move efficiency', token: 'discarded',
+  };
+  const reviews = [metrics, { ...metrics, scope: 'filtered session history', phases: [] }, {
+    scope: 'selected solves', detail: 'times', solves: [{ timeMs: 1230 }],
+  }];
+  for (const review of reviews) {
+    const { messages, lesson } = prepareReview({ ...review, preferences }, conversation);
+    assert.deepEqual(JSON.parse(messages[1].content).preferences, {
+      method: 'Roux', crossColors: ['White', 'Blue'], focus: 'Move efficiency',
+    });
+    assert.match(messages[0].content, /preferred solve method and practice focus/);
+    assert.deepEqual(messages.slice(2), conversation);
+    assert.equal(lesson.title, 'Practicing');
+  }
+  const { messages, lesson } = prepareReview({ ...metrics, preferences: { method: 'CFOP', focus: 'invalid' } });
+  assert.deepEqual(JSON.parse(messages[1].content).preferences, { method: 'CFOP' });
+  assert.match(messages[0].content, /equivalent replacements for consecutive turns/);
+  assert.deepEqual(lesson, pllLesson);
+});
+
+test('detects configured local and browser providers without sending solve data', async (t) => {
+  t.after(() => AI.clearBrowserProvider());
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, './api/coach/settings');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.body, undefined);
+    return Response.json({ source: 'none' });
+  });
+  assert.equal(await AI.providerAvailable(), false);
+  for (const source of ['web', 'environment']) {
+    fetch.mock.mockImplementationOnce(async () => Response.json({ source }));
+    assert.equal(await AI.providerAvailable(), true);
+  }
+  fetch.mock.mockImplementationOnce(async () => new Response('', { status: 404 }));
+  assert.equal(await AI.providerAvailable(), false);
+  AI.setBrowserProvider('http://localhost:11434/v1', '', 'test-model');
+  assert.equal(await AI.providerAvailable(), true);
+  assert.equal(fetch.mock.callCount(), 4);
 });
 
 test('the browser sends only metrics to the same-origin route', async (t) => {

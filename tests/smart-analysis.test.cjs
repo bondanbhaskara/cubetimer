@@ -55,6 +55,32 @@ test('isolated Bluetooth delays do not change a stable cube clock', () => {
   }
 });
 
+test('turning speed weighs double turns and preserves pauses and coincident timestamps', () => {
+  const speed = Smart.turningSpeed({ moves: [['R', 0], ['U2', 100], ["F'", 100], ['L', 2000]] });
+  assert.equal(speed[0][0], 0);
+  assert.equal(speed.at(-1)[0], 2000);
+  assert.equal(new Map(speed).get(100), 7.6);
+  assert.deepEqual(speed.filter(([, tps]) => tps === 0), [[600, 0], [1500, 0]]);
+});
+
+test('suggests same-face reductions that preserve cube state and save quarter turns', () => {
+  const moves = "R R2 U U' F F D' D2".split(' ').map((move, i) => [move, i * 100]);
+  const reductions = Smart.turnReductions(moves);
+  assert.deepEqual(reductions, [
+    { startTurn: 1, endTurn: 2, replacement: "R'", quarterTurnsSaved: 2 },
+    { startTurn: 3, endTurn: 4, replacement: null, quarterTurnsSaved: 2 },
+    { startTurn: 7, endTurn: 8, replacement: 'D', quarterTurnsSaved: 2 },
+  ]);
+  for (const { startTurn, endTurn, replacement } of reductions) {
+    assert.equal(state(moves.slice(startTurn - 1, endTurn).map(([move]) => move).join(' ')), state(replacement ?? ''));
+  }
+});
+
+test('turning speed uses the solve average for short traces and omits zero-duration traces', () => {
+  assert.deepEqual(Smart.turningSpeed({ moves: [['R2', 0], ['U', 500]] }), [[0, 6], [500, 6]]);
+  assert.deepEqual(Smart.turningSpeed({ moves: [['R', 0]] }), []);
+});
+
 test('presets produce replayable cases with expected CFOP phases', () => {
   for (const [name, algorithm] of Object.entries(Smart.DRILLS)) {
     const scramble = Smart.drillSetup(algorithm);

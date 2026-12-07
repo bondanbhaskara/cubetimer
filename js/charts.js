@@ -1,6 +1,6 @@
 /*
  * Dependency-free SVG charts: a progress chart (singles + rolling averages)
- * and a histogram with a percentile box strip.
+ * a histogram with a percentile box strip, and a solve turning-speed chart.
  */
 (function (global) {
   'use strict';
@@ -521,5 +521,46 @@
     return { highlight };
   }
 
-  global.Charts = { progress, histogram, hideTip };
+  function turningSpeed(container, points, followReplay) {
+    const W = 320;
+    const H = 110;
+    const left = 33;
+    const right = W - 18;
+    const top = 8;
+    const bottom = H - 23;
+    const duration = points.at(-1)[0];
+    const [peakTime, peak] = points.reduce((best, point) => point[1] > best[1] ? point : best);
+    const step = niceStep(Math.max(1, peak), 3);
+    const max = Math.ceil(peak / step) * step;
+    const x = (time) => left + (right - left) * time / duration;
+    const y = (tps) => bottom - (bottom - top) * tps / max;
+    const svg = svgEl('svg', {
+      viewBox: `0 0 ${W} ${H}`,
+      class: 'chart-svg turning-speed-svg',
+      role: 'img',
+      'aria-label': `Quarter turns per second over elapsed solve time. Peak ${peak.toFixed(1)} TPS at ${peakTime / 1000} seconds.`,
+    }, container);
+    const tpsLabel = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+    for (const value of ticks(0, max, 3)) {
+      const row = y(value);
+      svgEl('line', { x1: left, x2: right, y1: row, y2: row, class: value ? 'gridline' : 'baseline' }, svg);
+      svgText(svg, left - 6, row + 4, tpsLabel.format(value), { class: 'tick', 'text-anchor': 'end' });
+    }
+    for (const time of ticks(0, duration, Math.min(4, duration))) {
+      svgText(svg, x(time), bottom + 17, `${+(time / 1000).toFixed(3)}s`, {
+        class: 'tick', 'text-anchor': time > 0.95 * duration ? 'end' : 'middle',
+      });
+    }
+    const line = points.map(([time, tps]) => `${x(time).toFixed(2)},${y(tps).toFixed(2)}`).join(' ');
+    svgEl('polyline', { points: line, class: 'series-line turning-speed-line' }, svg);
+
+    if (!followReplay) return;
+    const cursor = svgEl('line', { y1: top, y2: bottom, class: 'turning-speed-cursor' }, svg);
+    return (time) => {
+      cursor.setAttribute('x1', x(time));
+      cursor.setAttribute('x2', x(time));
+    };
+  }
+
+  global.Charts = { progress, histogram, turningSpeed, hideTip };
 })(window);
